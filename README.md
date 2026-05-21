@@ -1,173 +1,197 @@
-# 3-Tier .NET & MongoDB Application
+# README - Dockeriser une application .NET avec MongoDB
 
-This project is a 3-tier web application built with .NET and MongoDB. The application consists of a presentation layer, a business logic layer, and a data access layer. MongoDB is used as the database to store and manage application data.
+## Présentation
 
-## Table of Contents
+Ce projet montre comment dockeriser une application ASP.NET Core (.NET 8) avec MongoDB en utilisant Docker et Docker Compose.
 
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-  - [1. Installing .NET SDK and Runtime](#1-installing-net-sdk-and-runtime)
-  - [2. Installing MongoDB](#2-installing-mongodb)
-  - [3. Setting Up MongoDB](#3-setting-up-mongodb)
-- [Running the Application](#running-the-application)
-- [Using MongoDB Shell](#using-mongodb-shell)
-- [License](#license)
+---
 
-## Prerequisites
+# Structure du projet
 
-Before setting up the project, ensure you have the following installed on your machine:
+```txt
+.
+├── Dockerfile
+├── docker-compose.yml
+├── appsettings.json
+└── ...
+```
 
-- Ubuntu (or another compatible Linux distribution)
-- [.NET SDK 8.0](https://dotnet.microsoft.com/download/dotnet/8.0) 
-- [MongoDB 7.0](https://www.mongodb.com/try/download/community) 
+---
 
-## Installation
+# Dockerfile
 
-### 1. Installing .NET SDK and Runtime
+```dockerfile
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build-env
+WORKDIR /app
 
-To install the .NET SDK and Runtime, execute the following commands in your terminal:
+COPY *.csproj ./
+RUN dotnet restore
 
-1. **Install .NET SDK 8.0:**
+COPY . ./
+RUN dotnet publish -c Release -o out
 
-   ```bash
-   sudo apt-get update && \
-   sudo apt-get install -y dotnet-sdk-8.0
-   ```
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
 
-2. **Install .NET Runtime 8.0:**
+COPY --from=build-env /app/out .
 
-   ```bash
-   sudo apt-get update && \
-   sudo apt-get install -y aspnetcore-runtime-8.0
-   ```
+EXPOSE 5035
 
-### 2. Installing MongoDB
+ENTRYPOINT ["dotnet", "DotNetMongoCRUDApp.dll"]
+```
 
-To install MongoDB, execute the following commands in your terminal:
+## Explication rapide
 
-1. **Add MongoDB's GPG key and repository:**
+| Instruction | Description |
+|---|---|
+| `FROM` | Utilise une image officielle .NET |
+| `WORKDIR` | Définit le dossier de travail |
+| `COPY` | Copie les fichiers du projet |
+| `RUN dotnet restore` | Installe les dépendances |
+| `RUN dotnet publish` | Compile l’application |
+| `EXPOSE 5035` | Expose le port de l’application |
+| `ENTRYPOINT` | Lance l’application au démarrage |
 
-   ```bash
-   curl -fsSL https://www.mongodb.org/static/pgp/server-7.0.asc | \
-   sudo gpg -o /usr/share/keyrings/mongodb-server-7.0.gpg \
-   --dearmor
-   ```
+---
 
-   ```bash
-   echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-7.0.gpg ] https://repo.mongodb.org/apt/ubuntu jammy/mongodb-org/7.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-7.0.list
-   ```
+# Docker Compose
 
-2. **Install MongoDB:**
+```yaml
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: mongodb
 
-   ```bash
-   sudo apt update
-   sudo apt install -y mongodb-org
-   ```
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: example
 
-3. **Enable and Start MongoDB service:**
+    ports:
+      - "27017:27017"
 
-   ```bash
-   sudo systemctl enable mongod
-   sudo systemctl start mongod
-   ```
+    volumes:
+      - mongo-data:/data/db
 
-### 3. Setting Up MongoDB
+    healthcheck:
+      test: "echo 'db.stats()' | mongosh --host localhost:27017 --authenticationDatabase admin -u root -p example || exit 1"
+      interval: 10s
+      retries: 5
+      start_period: 30s
+      timeout: 10s
 
-1. **Install MongoDB Shell:**
+  webapp:
+    build: .
+    container_name: dotnet-mongo-crud
 
-   Follow the installation guide at [MongoDB Shell Installation](https://www.mongodb.com/docs/mongodb-shell/install/).
+    ports:
+      - "8080:5035"
 
-2. **Access MongoDB Terminal:**
+    depends_on:
+      mongodb:
+        condition: service_healthy
 
-   To interact with your MongoDB instance, open the MongoDB shell using:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      MongoDB__ConnectionString: "mongodb://root:example@mongodb:27017"
+      MongoDB__DatabaseName: "ProductDB"
 
-   ```bash
-   mongosh
-   ```
+    volumes:
+      - ./appsettings.json:/app/appsettings.json
 
-3. **Manipulate Databases and Collections:**
+volumes:
+  mongo-data:
+```
 
-   - Show databases:
+---
 
-     ```bash
-     show dbs;
-     ```
+# Explication rapide
 
-   - Use a specific database:
+## MongoDB
 
-     ```bash
-     use db_name;
-     ```
+- Utilise l’image officielle MongoDB
+- Expose le port `27017`
+- Stocke les données dans un volume Docker
+- Configure un utilisateur administrateur
 
-   - Show collections in the database:
+## WebApp
 
-     ```bash
-     show collections;
-     ```
+- Construit l’image depuis le `Dockerfile`
+- Expose l’application sur `http://localhost:8080`
+- Utilise les variables d’environnement pour MongoDB
 
-   - Query the `Products` collection:
+---
 
-     ```bash
-     db.Products.find().pretty();
-     ```
+# Healthcheck
 
-## Running the Application
+Le `healthcheck` permet de vérifier que MongoDB est prêt avant de démarrer l’application.
 
-To run the .NET application:
+```yaml
+healthcheck:
+  test: "echo 'db.stats()' | mongosh ..."
+```
 
-1. **Navigate to the root directory where `Program.cs` is located.**
+Grâce à :
 
-2. **Build the application:**
+```yaml
+depends_on:
+  mongodb:
+    condition: service_healthy
+```
 
-   ```bash
-   dotnet build
-   ```
+le conteneur `.NET` attend que MongoDB soit disponible avant de démarrer.
 
-3. **Run the application:**
+---
 
-   ```bash
-   dotnet run
-   ```
+# Commandes utiles
 
-   The application will start, and you can access it in your web browser.
+## Construire et lancer
 
-## Using MongoDB Shell
+```bash
+docker compose up --build
+```
 
-To manipulate your MongoDB database using MongoDB Shell:
+## Lancer en arrière-plan
 
-1. **Start the shell:**
+```bash
+docker compose up -d
+```
 
-   ```bash
-   mongosh
-   ```
+## Voir les logs
 
-2. **Example commands:**
+```bash
+docker compose logs -f
+```
 
-   - **List all databases:**
+## Arrêter les conteneurs
 
-     ```bash
-     show dbs;
-     ```
+```bash
+docker compose down
+```
 
-   - **Switch to a specific database:**
+---
 
-     ```bash
-     use db_name;
-     ```
+# Accès à l’application
 
-   - **Show collections in the current database:**
+Application :
 
-     ```bash
-     show collections;
-     ```
+```txt
+http://localhost:8080
+```
 
-   - **Find all documents in a collection:**
+MongoDB :
 
-     ```bash
-     db.Products.find().pretty();
-     ```
+```txt
+mongodb://root:example@localhost:27017
+```
 
-## License
+---
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+# Concepts appris
 
+- Dockerfile
+- Multi-stage build
+- Docker Compose
+- Variables d’environnement
+- Volumes Docker
+- Healthcheck
+- Communication entre conteneurs
